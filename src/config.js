@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { walk, globToRegExp } from './glob.js';
+import { diskFiles } from './files.js';
 
 export const CONFIG_NAME = '.slopchop.json';
 
@@ -57,8 +58,24 @@ export function findConfig(from = process.cwd()) {
 /**
  * Build a Project from a config file. `configPath` may be null, in which
  * case the file is searched for upward from cwd.
+ *
+ * Given `files` (see files.js), the config is read from that store instead of
+ * the disk: `configPath` is then relative to the store's root, and defaults to
+ * the config at its top.
  */
-export function loadProject({ configPath = null, cwd = process.cwd() } = {}) {
+export function loadProject({ configPath = null, cwd = process.cwd(), files = null } = {}) {
+  if (files) {
+    const file = path.resolve(files.root, configPath || CONFIG_NAME);
+    if (!files.exists(file)) {
+      const err = new Error(`no ${configPath || CONFIG_NAME} in this project. Run: slopchop init`);
+      err.code = 'NO_CONFIG';
+      throw err;
+    }
+    let raw;
+    try { raw = JSON.parse(files.read(file)); }
+    catch (e) { throw new Error(`${configPath || CONFIG_NAME}: ${e.message}`); }
+    return projectFrom(raw, file, { files });
+  }
   const file = configPath ? path.resolve(cwd, configPath) : findConfig(cwd);
   if (!file) {
     const err = new Error(`no ${CONFIG_NAME} found in ${cwd} or any parent. Run: slopchop init`);
@@ -71,8 +88,11 @@ export function loadProject({ configPath = null, cwd = process.cwd() } = {}) {
   return projectFrom(raw, file);
 }
 
-/** A Project from an already-parsed config object. Exported for tests. */
-export function projectFrom(raw, configPath) {
+/**
+ * A Project from an already-parsed config object. Exported for tests.
+ * `files` is where its files live; by default, the disk under its root.
+ */
+export function projectFrom(raw, configPath, { files = null } = {}) {
   const config = { ...DEFAULTS, ...raw };
   if (!Array.isArray(config.include) || !config.include.length) {
     throw new Error(`${configPath}: "include" must list at least one glob`);
@@ -88,6 +108,10 @@ export function projectFrom(raw, configPath) {
     return { re: globToRegExp(glob), lang };
   });
 
+  // A store over another root (a config whose `root` points elsewhere) is
+  // re-based on the project root; a memory store is taken as given.
+  const store = files && (files.kind !== 'disk' || files.root === root) ? files : diskFiles(root);
+
   const draftDir = process.env.SLOPCHOP_DRAFTS_DIR
     ? path.resolve(process.env.SLOPCHOP_DRAFTS_DIR)
     : abs(config.drafts);
@@ -96,6 +120,7 @@ export function projectFrom(raw, configPath) {
     root,
     configPath,
     config,
+    files: store,
     ledgerPath: abs(config.ledger),
     reportPath: abs(config.report),
     badgePath: abs(config.badge),
@@ -114,7 +139,7 @@ export function projectFrom(raw, configPath) {
     /** Every in-scope file as {file, lang}, in a stable order. */
     sourceFiles() {
       const out = [];
-      for (const file of walk(root, config.include, config.exclude)) {
+      for (const file of walk(root, config.include, config.exclude, store)) {
         const lang = langFor(file, overrides);
         if (lang) out.push({ file, lang });
       }

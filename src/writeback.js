@@ -7,7 +7,6 @@
 // occurrences has drifted, none of the nine are touched, because a string
 // that reads differently in nine places is worse than one nobody rewrote yet.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { promote, demote } from './ledger.js';
 import { encodeEntities, collapse } from './extract/common.js';
@@ -215,7 +214,7 @@ function planEdits(project, pending) {
   const contents = new Map();
   const readFile = (rel) => {
     if (!contents.has(rel)) {
-      contents.set(rel, fs.readFileSync(path.join(project.root, rel), 'utf8'));
+      contents.set(rel, project.files.read(rel));
     }
     return contents.get(rel);
   };
@@ -301,14 +300,14 @@ function commit(project, plan, contents, { apply }) {
 
   for (const file of out.keys()) {
     let now = null;
-    try { now = fs.readFileSync(path.join(project.root, file), 'utf8'); } catch { /* gone: changed */ }
+    try { now = project.files.read(file); } catch { /* gone: changed */ }
     if (now !== contents.get(file)) {
       return { files: [], problem: `${file} changed while this was being written, so nothing was written. Try again` };
     }
   }
 
   for (const [file, content] of out) {
-    fs.writeFileSync(path.join(project.root, file), content);
+    project.files.write(file, content);
     let shift = 0;
     for (const e of [...plan.get(file)].sort((a, b) => a.start - b.start)) {
       const at = e.start + shift;

@@ -3,7 +3,6 @@
 // Identical text in twelve files collapses to ONE entry with twelve
 // occurrences. You decide "Save changes" once.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { tierFor, wordCount, decodedText } from './common.js';
 import { idFor } from './id.js';
@@ -82,7 +81,7 @@ export function projectKeys(sources) {
 /** Every hit across every in-scope file, unmerged. */
 export function extractAll(project) {
   const sources = project.sourceFiles().map(({ file, lang }) => (
-    { file, lang, src: fs.readFileSync(path.join(project.root, file), 'utf8') }));
+    { file, lang, src: project.files.read(file) }));
   const ctx = { frozen: project.frozen, ignoreKeys: project.ignoreKeys, renderedKeys: projectKeys(sources) };
   return sources.flatMap(({ file, lang, src }) => extractOne(file, lang, src, ctx));
 }

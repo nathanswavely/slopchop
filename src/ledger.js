@@ -6,7 +6,6 @@
 // kept alongside the replacements. A paragraph asserting "the copy is human"
 // is worth less than a file anyone can diff.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { extractEntries, idFor, tierFor, wordCount } from './extract/index.js';
 import { syntaxOf } from './expressions.js';
@@ -48,14 +47,13 @@ export const EXCLUDED = new Set(['not-copy']);
 export const EMPTY = { version: 1, strict: false, entries: [], retired: [] };
 
 export function load(project) {
-  if (!fs.existsSync(project.ledgerPath)) return structuredClone(EMPTY);
-  const raw = JSON.parse(fs.readFileSync(project.ledgerPath, 'utf8'));
+  if (!project.files.exists(project.ledgerPath)) return structuredClone(EMPTY);
+  const raw = JSON.parse(project.files.read(project.ledgerPath));
   return migrate({ ...structuredClone(EMPTY), ...raw });
 }
 
 export function save(project, ledger) {
-  fs.mkdirSync(path.dirname(project.ledgerPath), { recursive: true });
-  fs.writeFileSync(project.ledgerPath, JSON.stringify(ledger, null, 2) + '\n');
+  project.files.write(project.ledgerPath, JSON.stringify(ledger, null, 2) + '\n');
 }
 
 /**
@@ -525,4 +523,14 @@ export function gate(onDisk, fresh) {
     unknown: fresh.entries.filter((e) => !STATUSES.includes(e.status)),
     strict: !!onDisk.strict,
   };
+}
+
+/**
+ * Whether the gate passes: no new string without a decision, no status the
+ * tool does not define, no rewrite the source lacks, and, in strict mode,
+ * no backlog. A rewrite the ledger records and the source lacks fails too:
+ * the ledger would be claiming words the page does not show.
+ */
+export function passes(g) {
+  return !g.unledgered.length && !g.unknown.length && !g.pendingApply.length && !(g.strict && g.backlog.length);
 }

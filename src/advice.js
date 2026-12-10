@@ -7,7 +7,6 @@
 // filter for `decide`; a suggestion becomes a decision only when a person
 // takes it, and taken without edits it is recorded as ai-revised, not human.
 
-import fs from 'node:fs';
 import { askJson, pool, DEFAULT_MODEL, DEFAULT_EFFORT } from './claude.js';
 import { encodeFor } from './writeback.js';
 
@@ -193,7 +192,7 @@ export function suggestionProblem(entry, text) {
 function readVoice(project) {
   const rel = project.config.voice;
   if (!rel) return '';
-  try { return fs.readFileSync(project.abs(rel), 'utf8'); }
+  try { return project.files.read(project.abs(rel)); }
   catch { throw new Error(`voice notes not found at ${rel} (set "voice" in ${project.rel(project.configPath)})`); }
 }
 

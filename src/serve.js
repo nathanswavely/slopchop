@@ -56,8 +56,8 @@ function context(project, file, line, span = 4) {
   // out of the tree is never something the UI legitimately asks for.
   const abs = path.resolve(project.root, file);
   if (!abs.startsWith(project.root + path.sep)) return null;
-  if (!fs.existsSync(abs)) return null;
-  const lines = fs.readFileSync(abs, 'utf8').split('\n');
+  if (!project.files.isFile(abs)) return null;
+  const lines = project.files.read(abs).split('\n');
   const from = Math.max(0, line - 1 - span);
   const to = Math.min(lines.length, line + span);
   return { from: from + 1, lines: lines.slice(from, to) };
@@ -81,9 +81,9 @@ function draftState(project, ledger) {
   };
 }
 
-/** The disclosure block on disk, which the page can have changed since startup. */
+/** The disclosure block as the config has it now, which the page can have changed since startup. */
 function currentBlock(project) {
-  return fs.existsSync(project.configPath) ? readBlock(project.configPath) : project.config.disclosure;
+  return project.files.exists(project.configPath) ? readBlock(project) : project.config.disclosure;
 }
 
 export function serve(project, { port = Number(process.env.SLOPCHOP_PORT || 5175), portRequested = !!process.env.SLOPCHOP_PORT } = {}) {
@@ -234,8 +234,8 @@ export function serve(project, { port = Number(process.env.SLOPCHOP_PORT || 5175
 
       if (req.method === 'POST' && url.pathname === '/api/disclosure') {
         const { enabled, declarant, contact, path: where, confirm } = await readBody(req);
-        if (!fs.existsSync(project.configPath)) return json(res, 404, { error: `no ${project.rel(project.configPath)} to write to` });
-        const before = readBlock(project.configPath);
+        if (!project.files.exists(project.configPath)) return json(res, 404, { error: `no ${project.rel(project.configPath)} to write to` });
+        const before = readBlock(project);
         const block = {
           ...(before && typeof before === 'object' && !Array.isArray(before) ? before : {}),
           enabled: enabled === true,
@@ -258,7 +258,7 @@ export function serve(project, { port = Number(process.env.SLOPCHOP_PORT || 5175
         if (before == null && !confirm) {
           return json(res, 409, { error: 'This publishes /slop.json on the site, for anyone to read.', code: 'confirm' });
         }
-        writeBlock(project.configPath, block);
+        writeBlock(project, block);
         project.config.disclosure = block;
         return json(res, 200, await previewDisclosure(project, load(project), block));
       }

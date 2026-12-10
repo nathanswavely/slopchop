@@ -5,8 +5,8 @@
 // is not a full implementation of any glob standard; it is the subset that
 // lets a config say `src/**/*.{svelte,js}` and mean it.
 
-import fs from 'node:fs';
 import path from 'node:path';
+import { diskFiles } from './files.js';
 
 /** Compile one glob to a RegExp matching a posix-relative path. */
 export function globToRegExp(glob) {
@@ -56,26 +56,24 @@ const ALWAYS_SKIP = new Set(['.git', 'node_modules']);
 
 /**
  * Every file under `root` matching any include and no exclude, as
- * posix-style paths relative to root, sorted.
+ * posix-style paths relative to root, sorted. `files` is the store to walk
+ * (see files.js); by default, the disk.
  */
-export function walk(root, include, exclude = []) {
+export function walk(root, include, exclude = [], files = diskFiles(root)) {
   const inc = include.map(globToRegExp);
   const exc = exclude.map(globToRegExp);
   const out = [];
 
   const visit = (dir) => {
-    let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
-    catch { return; }
-    for (const e of entries) {
+    for (const e of files.list(dir)) {
       if (ALWAYS_SKIP.has(e.name)) continue;
       const abs = path.join(dir, e.name);
       const rel = path.relative(root, abs).split(path.sep).join('/');
-      if (e.isDirectory()) {
+      if (e.dir) {
         // An exclude like `dist/**` or `**/vendor/**` prunes the whole tree.
         if (exc.some((re) => re.test(`${rel}/x`))) continue;
         visit(abs);
-      } else if (e.isFile()) {
+      } else {
         if (!inc.some((re) => re.test(rel))) continue;
         if (exc.some((re) => re.test(rel))) continue;
         out.push(rel);

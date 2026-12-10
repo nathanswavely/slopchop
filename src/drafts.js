@@ -15,7 +15,6 @@
 // decided somewhere this process cannot see, and deciding them again in the
 // review UI is how the two surfaces diverge. See `outstandingDrafts` below.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { collapse, idFor, BLOCK_KINDS } from './extract/index.js';
 import { decide } from './ledger.js';
@@ -34,13 +33,12 @@ const CLOSE = (id) => `<!-- end:${id} -->`;
 const BLOCK_RE = /<!-- copy:([0-9a-f]{12}) -->\n([\s\S]*?)\n<!-- end:\1 -->/g;
 
 function loadRendered(project) {
-  try { return JSON.parse(fs.readFileSync(renderedPath(project), 'utf8')).files || {}; }
+  try { return JSON.parse(project.files.read(renderedPath(project))).files || {}; }
   catch { return {}; }
 }
 
 function saveRendered(project, files) {
-  fs.mkdirSync(project.draftDir, { recursive: true });
-  fs.writeFileSync(renderedPath(project), JSON.stringify({ version: 1, files }, null, 2) + '\n');
+  project.files.write(renderedPath(project), JSON.stringify({ version: 1, files }, null, 2) + '\n');
 }
 
 /** Soft-wrap a single-line string for comfortable editing. */
@@ -161,8 +159,7 @@ export function writeDrafts(project, ledger, { file = null, tier = null, force =
     }
     parts.push('');
 
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, parts.join('\n'));
+    project.files.write(target, parts.join('\n'));
     rendered[source] = { drafted_at: new Date().toISOString(), blocks };
     written.push(label(project, target));
   }
@@ -209,11 +206,11 @@ function touchedSince(text, id, asDrafted, ledger, entry) {
 }
 
 /** Parse one draft file into {id, text} blocks. */
-function readDraft(abs) {
+function readDraft(project, abs) {
   // Normalize to LF before matching. Drafts are prose, so a CR is never
   // meaningful; stripping here also keeps interior ones out of the
   // replacement text, which writeback would carry into source files.
-  const src = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+  const src = project.files.read(abs).replace(/\r\n/g, '\n');
   const out = [];
   let m;
   BLOCK_RE.lastIndex = 0;
@@ -221,11 +218,10 @@ function readDraft(abs) {
   return out;
 }
 
-function allDrafts(dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+function allDrafts(project, dir, out = []) {
+  for (const e of project.files.list(dir)) {
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) allDrafts(full, out);
+    if (e.dir) allDrafts(project, full, out);
     else if (e.name.endsWith('.md')) out.push(full);
   }
   return out;
@@ -246,9 +242,9 @@ export function outstandingDrafts(project, ledger) {
   const rendered = loadRendered(project);
   const out = [];
 
-  for (const abs of allDrafts(project.draftDir)) {
+  for (const abs of allDrafts(project, project.draftDir)) {
     const source = sourceFor(project, abs);
-    const blocks = readDraft(abs);
+    const blocks = readDraft(project, abs);
     if (!blocks.length) continue;
 
     const asDrafted = rendered[source]?.blocks || {};
@@ -298,12 +294,12 @@ export function pullDrafts(project, ledger) {
   const rendered = loadRendered(project);
   const r = { recorded: 0, unchanged: 0, mine: 0, fine: 0, notCopy: 0, unknown: [], refused: [], files: 0 };
 
-  for (const abs of allDrafts(project.draftDir)) {
+  for (const abs of allDrafts(project, project.draftDir)) {
     r.files++;
     const source = sourceFor(project, abs);
     const asDrafted = rendered[source]?.blocks || {};
 
-    for (const { id, text } of readDraft(abs)) {
+    for (const { id, text } of readDraft(project, abs)) {
       const e = byId.get(id);
       const touched = touchedSince(text, id, asDrafted, ledger, e);
       if (!e) {
@@ -350,7 +346,7 @@ export function pruneDrafts(project, ledger) {
     if (d.orphanedWriting.length) { kept.push(d.rel); continue; }
     const open = d.ids.filter((id) => byId.get(id)?.status === 'unreviewed');
     if (open.length) continue;
-    fs.unlinkSync(d.path);
+    project.files.remove(d.path);
     delete rendered[d.source];
     removed.push(d.rel);
   }
@@ -358,8 +354,8 @@ export function pruneDrafts(project, ledger) {
 
   // Tidy any directories the removals emptied.
   const prune = (dir) => {
-    if (!fs.existsSync(dir) || path.resolve(dir) === path.resolve(project.draftDir)) return;
-    if (!fs.readdirSync(dir).length) { fs.rmdirSync(dir); prune(path.dirname(dir)); }
+    if (!project.files.exists(dir) || path.resolve(dir) === path.resolve(project.draftDir)) return;
+    if (!project.files.list(dir).length) { project.files.removeDir(dir); prune(path.dirname(dir)); }
   };
   for (const d of removed) prune(path.dirname(path.resolve(project.root, d)));
   return { removed, kept };
@@ -374,7 +370,7 @@ export function rescueOrphans(project, ledger, sources = null) {
   for (const d of outstandingDrafts(project, ledger)) {
     if (sources && !sources.includes(d.source)) continue;
     const target = path.join(project.draftDir, `${d.source}.orphaned.txt`);
-    const already = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
+    const already = project.files.exists(target) ? project.files.read(target) : '';
     const orphans = d.orphanedWriting.filter((o) => !already.includes(o.text));
     if (!orphans.length) continue;
 
@@ -393,8 +389,7 @@ export function rescueOrphans(project, ledger, sources = null) {
       lines.push(o.text);
       lines.push('');
     }
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.appendFileSync(target, lines.join('\n'));
+    project.files.append(target, lines.join('\n'));
     written.push(label(project, target));
   }
   return written;

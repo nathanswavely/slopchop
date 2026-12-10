@@ -10,12 +10,11 @@
 // suggestion block, so it can land from the browser. The next sync sees
 // the rewrite in source and records it as the person's words.
 //
-// No dependencies: Node's fetch and the REST API. A comment is a nicety, so
+// No dependencies: fetch and the REST API, and nothing that needs a working
+// tree, so a server can plan and post the same comments. What needs git or
+// the Actions runner is in ci.js. A comment is a nicety, so
 // every failure here is a warning and never fails the job. That is check's.
 
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
 import { idFor } from './extract/index.js';
 
 const MAX_INLINE = 25;
@@ -308,36 +307,10 @@ export async function publish({ gh, repo, pr, sha, key, summary, plan, hasNews }
   return log;
 }
 
-// ------------------------------------------------------------- locations ---
-
-/** The project root relative to the repository root, posix, '' at the top. */
-export function repoPrefix(root) {
-  let top = null;
-  try {
-    top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch { top = process.env.GITHUB_WORKSPACE || root; }
-  const rel = path.relative(path.resolve(top), path.resolve(root));
-  return rel.split(path.sep).join('/');
-}
-
-/** Commentable lines per repo path, from `git diff` against `base`. */
-export function localDiff(root, base) {
-  const git = (...args) => execFileSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  const mergeBase = git('merge-base', base, 'HEAD').trim();
-  const files = splitUnifiedDiff(git('diff', '--no-color', '--no-ext-diff', '-U3', mergeBase, '--'));
-  return new Map(Object.entries(files).map(([f, p]) => [f, commentableLines(p)]));
-}
+// ------------------------------------------------------------------ diff ---
 
 /** Commentable lines per repo path, from the pull request's file list. */
 export async function pullDiff(gh, repo, pr) {
   const files = await gh.all(`/repos/${repo}/pulls/${pr}/files`);
   return new Map(files.map((f) => [f.filename, commentableLines(f.patch)]));
-}
-
-/** The pull request this workflow run is for, from the event payload. */
-export function pullFromEvent(eventPath = process.env.GITHUB_EVENT_PATH) {
-  if (!eventPath || !fs.existsSync(eventPath)) return null;
-  const ev = JSON.parse(fs.readFileSync(eventPath, 'utf8'));
-  const pr = ev.pull_request;
-  return pr ? { number: pr.number, sha: pr.head.sha } : null;
 }

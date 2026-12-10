@@ -12,7 +12,6 @@
 // writes. `report` writes the file; switching the block off makes `report`
 // delete it rather than leave the last one deployed.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { SLOP_VERSION, STATEMENT, slopId, formatStatus } from './slop.js';
@@ -113,9 +112,9 @@ function localDate(d) {
 }
 
 /** Does this file hold a copy disclosure? Only then will `report` delete it. */
-function isDisclosureFile(abs) {
+function isDisclosureFile(project, abs) {
   try {
-    const v = JSON.parse(fs.readFileSync(abs, 'utf8'));
+    const v = JSON.parse(project.files.read(abs));
     return v && typeof v === 'object' && 'slop' in v && 'copy' in v;
   } catch { return false; }
 }
@@ -137,17 +136,16 @@ export async function writeDisclosure(project, ledger, opts = {}) {
   }
 
   if (!d.enabled) {
-    if (!fs.existsSync(d.abs)) return { action: 'off', path: d.path };
-    if (!isDisclosureFile(d.abs)) {
+    if (!project.files.exists(d.abs)) return { action: 'off', path: d.path };
+    if (!isDisclosureFile(project, d.abs)) {
       throw new Error(`disclosure is off, but ${d.path} does not look like a copy disclosure; left it alone`);
     }
-    fs.unlinkSync(d.abs);
+    project.files.remove(d.abs);
     return { action: 'removed', path: d.path };
   }
 
   const file = await buildDisclosure(project, ledger, opts);
-  fs.mkdirSync(path.dirname(d.abs), { recursive: true });
-  fs.writeFileSync(d.abs, JSON.stringify(file, null, 2) + '\n');
+  project.files.write(d.abs, JSON.stringify(file, null, 2) + '\n');
   const byStatus = {};
   for (const st of Object.values(file.copy)) byStatus[st] = (byStatus[st] || 0) + 1;
   return { action: 'wrote', path: d.path, count: Object.keys(file.copy).length, byStatus };
@@ -182,12 +180,12 @@ export async function previewDisclosure(project, ledger, block = project.config.
 // ----------------------------------------------------- the config block ---
 
 /**
- * The `disclosure` block as it stands in the config file on disk: null when
- * there is none, undefined when there is no file.
+ * The `disclosure` block as it stands in the project's config file now: null
+ * when there is none, undefined when there is no file.
  */
-export function readBlock(configPath) {
-  if (!fs.existsSync(configPath)) return undefined;
-  return JSON.parse(fs.readFileSync(configPath, 'utf8')).disclosure ?? null;
+export function readBlock(project) {
+  if (!project.files.exists(project.configPath)) return undefined;
+  return JSON.parse(project.files.read(project.configPath)).disclosure ?? null;
 }
 
 /**
@@ -222,10 +220,10 @@ export function setBlock(text, block) {
   return out;
 }
 
-/** Write a disclosure block into the config file. Nothing else changes. */
-export function writeBlock(configPath, block) {
-  const text = fs.readFileSync(configPath, 'utf8');
-  fs.writeFileSync(configPath, setBlock(text, block));
+/** Write a disclosure block into the project's config file. Nothing else changes. */
+export function writeBlock(project, block) {
+  const text = project.files.read(project.configPath);
+  project.files.write(project.configPath, setBlock(text, block));
 }
 
 /**

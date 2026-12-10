@@ -6,7 +6,6 @@
 // how much of it a person actually wrote. "Left as drafted" is honest, and it
 // is counted, but it is never counted as human.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { stats as statsOf, authorshipOf, EXCLUDED } from './ledger.js';
 
@@ -159,14 +158,12 @@ export function badgeSvg({ label, message, color }) {
 /** Write the report, the badge JSON and the badge SVG. Returns their paths. */
 export function writeReport(project, ledger) {
   const report = renderReport(project, ledger);
-  fs.mkdirSync(path.dirname(project.reportPath), { recursive: true });
-  fs.writeFileSync(project.reportPath, report);
+  project.files.write(project.reportPath, report);
 
   const b = badge(ledger);
-  fs.mkdirSync(path.dirname(project.badgePath), { recursive: true });
-  fs.writeFileSync(project.badgePath, JSON.stringify(b, null, 2) + '\n');
+  project.files.write(project.badgePath, JSON.stringify(b, null, 2) + '\n');
   const svgPath = project.badgePath.replace(/\.json$/, '') + '.svg';
-  fs.writeFileSync(svgPath, badgeSvg(b));
+  project.files.write(svgPath, badgeSvg(b));
 
   return { report: project.reportPath, badge: project.badgePath, svg: svgPath };
 }

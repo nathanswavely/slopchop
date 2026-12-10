@@ -23,7 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadProject, proposeConfig, CONFIG_NAME } from './config.js';
-import { load, save, sync, stats, gate, decide, STATUSES, CHOOSABLE } from './ledger.js';
+import { load, save, sync, stats, gate, passes, decide, STATUSES, CHOOSABLE } from './ledger.js';
 import { select, triage, suggest, settings, VERDICTS } from './advice.js';
 import { writeback, previewLines } from './writeback.js';
 import { writeReport } from './report.js';
@@ -31,8 +31,9 @@ import { writeDisclosure, disclosureOf } from './disclosure.js';
 import { readPage, disclosureUrl, describeStatus, byStatusOrder, declaredBy } from './reader.js';
 import {
   renderVerdict, summaryBody, planComments, publish, apiClient,
-  repoPrefix, localDiff, pullDiff, pullFromEvent,
+  pullDiff,
 } from './github.js';
+import { repoPrefix, localDiff, pullFromEvent } from './ci.js';
 import {
   writeDrafts, pullDrafts, pruneDrafts, outstandingDrafts, rescueOrphans, draftDirLabel,
 } from './drafts.js';
@@ -268,8 +269,8 @@ function reportStale(p, r, kept) {
 
   for (const d of before) {
     if (out.includes(d.rel)) continue;
-    if (!fs.existsSync(d.path)) continue;
-    fs.unlinkSync(d.path);
+    if (!p.files.exists(d.path)) continue;
+    p.files.remove(d.path);
     console.log(`${DIM}cleared ${d.rel}: nothing in it is still waiting on a decision${OFF}`);
   }
 }
@@ -366,7 +367,7 @@ function cmdApply() {
 
 function cmdCheck() {
   const p = project();
-  if (!fs.existsSync(p.ledgerPath)) {
+  if (!p.files.exists(p.ledgerPath)) {
     console.error(`${RED}no ledger${OFF} at ${p.rel(p.ledgerPath)}. Run: slopchop sync`);
     process.exit(1);
   }
@@ -376,9 +377,7 @@ function cmdCheck() {
   const g = gate(onDisk, fresh);
   const s = stats(fresh);
 
-  // A rewrite the ledger records and the source lacks fails too: the ledger
-  // would be claiming words the page does not show.
-  const ok = !g.unledgered.length && !g.unknown.length && !g.pendingApply.length && !(g.strict && g.backlog.length);
+  const ok = passes(g);
   const where = (e) => ({ id: e.id, text: e.text, file: e.occurrences[0].file, line: e.occurrences[0].line });
 
   // Machine-readable: the JSON is the whole of stdout, nothing else.
@@ -469,7 +468,7 @@ function writeSummary(p, g, s) {
 // fork's read-only token or a GitHub hiccup costs a comment, not a build.
 async function cmdComment() {
   const p = project();
-  if (!fs.existsSync(p.ledgerPath)) {
+  if (!p.files.exists(p.ledgerPath)) {
     console.error(`${RED}no ledger${OFF} at ${p.rel(p.ledgerPath)}. Run: slopchop sync`);
     process.exit(1);
   }
